@@ -1,0 +1,65 @@
+
+name: Deploy to Development Org
+
+on:
+  push:
+    branches:
+      - develop
+
+permissions:
+  contents: read
+
+concurrency:
+  group: salesforce-dev-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy Development
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Salesforce CLI
+        run: |
+          npm install --global @salesforce/cli
+
+      - name: Prepare JWT key
+        env:
+          JWT_KEY_B64: ${{ secrets.SF_DEV_JWT_KEY_B64 }}
+        run: |
+          printf '%s' "$JWT_KEY_B64" \
+            | base64 --decode > "$RUNNER_TEMP/server.key"
+
+          chmod 600 "$RUNNER_TEMP/server.key"
+
+      - name: Authenticate Development Org
+        env:
+          SF_CLIENT_ID: ${{ secrets.SF_DEV_CLIENT_ID }}
+          SF_USERNAME: ${{ secrets.SF_DEV_USERNAME }}
+        run: |
+          sf org login jwt \
+            --client-id "$SF_CLIENT_ID" \
+            --jwt-key-file "$RUNNER_TEMP/server.key" \
+            --username "$SF_USERNAME" \
+            --instance-url https://login.salesforce.com \
+            --alias cicdDevOrg
+
+      - name: Deploy Metadata
+        run: |
+          sf project deploy start \
+            --source-dir force-app \
+            --target-org cicdDevOrg \
+            --wait 30
+
+      - name: Cleanup
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/server.key"
